@@ -29,7 +29,7 @@ func setupQueueDB(t *testing.T) (*sql.DB, string) {
 func TestEnqueueAndStats(t *testing.T) {
 	db, kbRoot := setupQueueDB(t)
 
-	// 写两个 raw 文件
+	// Write two raw files
 	rawDir := filepath.Join(kbRoot, "raw")
 	for _, name := range []string{"a.md", "b.md"} {
 		if err := os.WriteFile(filepath.Join(rawDir, name), []byte("# "+name), 0o644); err != nil {
@@ -62,7 +62,7 @@ func TestEnqueueIdempotent(t *testing.T) {
 	}
 
 	Enqueue(db, kbRoot)
-	n, err := Enqueue(db, kbRoot) // 第二次入队
+	n, err := Enqueue(db, kbRoot) // second enqueue
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestNextPendingAndMarkDone(t *testing.T) {
 		t.Fatalf("NextPending: path=%q err=%v", path, err)
 	}
 
-	// status 应为 processing
+	// status should be processing
 	var status string
 	db.QueryRow("SELECT status FROM distill_queue WHERE path=?", path).Scan(&status)
 	if status != "processing" {
@@ -108,7 +108,7 @@ func TestMarkFailedRetry(t *testing.T) {
 
 	path, _ := NextPending(db)
 
-	// 失败 4 次 → 每次重置为 pending
+	// 4 failures → reset to pending each time
 	for i := 0; i < 4; i++ {
 		if err := MarkFailed(db, path, "LLM error"); err != nil {
 			t.Fatal(err)
@@ -119,10 +119,10 @@ func TestMarkFailedRetry(t *testing.T) {
 		if status != "pending" {
 			t.Errorf("retry %d: expected pending, got %q", i+1, status)
 		}
-		NextPending(db) // 重新取出为 processing
+		NextPending(db) // claim it again as processing
 	}
 
-	// 第 5 次失败 → 永久 failed
+	// 5th failure → permanently failed
 	MarkFailed(db, path, "final error")
 	var status string
 	db.QueryRow("SELECT status FROM distill_queue WHERE path=?", path).Scan(&status)
@@ -136,7 +136,7 @@ func TestRecoverStale(t *testing.T) {
 	rawDir := filepath.Join(kbRoot, "raw")
 	os.WriteFile(filepath.Join(rawDir, "a.md"), []byte("# a"), 0o644)
 	Enqueue(db, kbRoot)
-	path, _ := NextPending(db) // 变为 processing（模拟崩溃残留）
+	path, _ := NextPending(db) // becomes processing (simulates crash residue)
 
 	if err := RecoverStale(db); err != nil {
 		t.Fatal(err)

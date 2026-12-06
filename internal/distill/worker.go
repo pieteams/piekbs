@@ -63,7 +63,7 @@ func workerLoop(ctx context.Context, cfg Config, kbRoot string, fn distillFunc) 
 			var retryCount int
 			db.QueryRow("SELECT retry_count FROM distill_queue WHERE path=?", path).Scan(&retryCount) //nolint:errcheck
 			MarkFailed(db, path, distillErr.Error())                                                  //nolint:errcheck
-			// 指数退避：10s, 20s, 40s, 80s, 160s
+			// Exponential backoff: 10s, 20s, 40s, 80s, 160s
 			backoff := time.Duration(math.Pow(2, float64(retryCount))) * 10 * time.Second
 			sleep(ctx, backoff)
 			continue

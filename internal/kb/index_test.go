@@ -185,7 +185,7 @@ func TestUpsertDocumentTagsFromClaims(t *testing.T) {
 		got = append(got, r)
 	}
 
-	// 期望：Anthropic, Karpathy, LLM Wiki, Obsidian（4个 claim 实体）
+	// Expected: Anthropic, Karpathy, LLM Wiki, Obsidian (4 claim entities)
 	if len(got) != 4 {
 		t.Fatalf("expected 4 claim tags, got %d: %v", len(got), got)
 	}
@@ -211,9 +211,9 @@ func TestUpsertDocumentTagsFiltersNoise(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 【技术|库】：name="技术" 是 type 词，应过滤
-	// 【A|产品】：name 长度 1，应过滤
-	// 【OpenAI|组织】：有效
+	// A type word as the entity name must be filtered.
+	// A one-character entity name must be filtered.
+	// A valid entity is kept.
 	claims := []string{"【技术|库】做了【A|产品】，基于【OpenAI|组织】"}
 	upsertDocumentTags(db, "wiki/b.md", claims)
 
@@ -239,7 +239,7 @@ func TestUpsertDocumentTagsNilClaims(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 没有 key_claims 的文档 → 不写入任何 tag
+	// Documents without key_claims → no tags are written
 	upsertDocumentTags(db, "wiki/c.md", nil)
 
 	var count int

@@ -12,15 +12,15 @@ import (
 )
 
 func TestWithProtocolVersion(t *testing.T) {
-	// 创建测试处理器
+	// Create a test handler
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	// 包装中间件（现在是 no-op，直接返回 handler）
+	// Wrap the middleware (now a no-op that returns the handler directly)
 	wrappedHandler := withProtocolVersion(handler)
 
-	// 测试1: 不发送版本 header（应该通过）
+	// Test 1: no version header (should pass)
 	req := httptest.NewRequest("POST", "/mcp", nil)
 	rec := httptest.NewRecorder()
 	wrappedHandler.ServeHTTP(rec, req)
@@ -28,7 +28,7 @@ func TestWithProtocolVersion(t *testing.T) {
 		t.Errorf("expected 200, got %d", rec.Code)
 	}
 
-	// 测试2: 发送正确的版本（应该通过）
+	// Test 2: correct version (should pass)
 	req = httptest.NewRequest("POST", "/mcp", nil)
 	req.Header.Set("MCP-Protocol-Version", "2025-06-18")
 	rec = httptest.NewRecorder()
@@ -37,7 +37,7 @@ func TestWithProtocolVersion(t *testing.T) {
 		t.Errorf("expected 200, got %d", rec.Code)
 	}
 
-	// 测试3: 发送任何版本 header（应该通过，因为版本协商在 SDK 层处理）
+	// Test 3: any version header (should pass; negotiation is handled by the SDK)
 	req = httptest.NewRequest("POST", "/mcp", nil)
 	req.Header.Set("MCP-Protocol-Version", "2024-11-05")
 	rec = httptest.NewRecorder()
@@ -48,15 +48,15 @@ func TestWithProtocolVersion(t *testing.T) {
 }
 
 func TestWithAuth(t *testing.T) {
-	// 创建测试处理器
+	// Create a test handler
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	// 包装中间件
+	// Wrap the middleware
 	wrappedHandler := withAuth("test-key", handler)
 
-	// 测试1: 不发送任何 header（应该返回 401）
+	// Test 1: no header (should return 401)
 	req := httptest.NewRequest("POST", "/mcp", nil)
 	rec := httptest.NewRecorder()
 	wrappedHandler.ServeHTTP(rec, req)
@@ -64,7 +64,7 @@ func TestWithAuth(t *testing.T) {
 		t.Errorf("expected 401, got %d", rec.Code)
 	}
 
-	// 测试2: 发送正确的 Authorization: Bearer（应该通过）
+	// Test 2: correct Authorization: Bearer (should pass)
 	req = httptest.NewRequest("POST", "/mcp", nil)
 	req.Header.Set("Authorization", "Bearer test-key")
 	rec = httptest.NewRecorder()
@@ -73,7 +73,7 @@ func TestWithAuth(t *testing.T) {
 		t.Errorf("expected 200, got %d", rec.Code)
 	}
 
-	// 测试3: 发送正确的 x-api-key（应该通过，兼容性）
+	// Test 3: correct x-api-key (should pass, compatibility)
 	req = httptest.NewRequest("POST", "/mcp", nil)
 	req.Header.Set("x-api-key", "test-key")
 	rec = httptest.NewRecorder()
@@ -82,7 +82,7 @@ func TestWithAuth(t *testing.T) {
 		t.Errorf("expected 200, got %d", rec.Code)
 	}
 
-	// 测试4: 发送错误的 token（应该返回 401）
+	// Test 4: wrong token (should return 401)
 	req = httptest.NewRequest("POST", "/mcp", nil)
 	req.Header.Set("Authorization", "Bearer wrong-key")
 	rec = httptest.NewRecorder()
@@ -93,23 +93,23 @@ func TestWithAuth(t *testing.T) {
 }
 
 func TestMCPIntegration(t *testing.T) {
-	// 创建临时目录
+	// Create a temp dir
 	dir := t.TempDir()
 	t.Cleanup(kb.CloseGlobalDB)
 
-	// 初始化数据库
+	// Initialize the database
 	if _, err := kb.GlobalDB(dir); err != nil {
 		t.Fatalf("GlobalDB failed: %v", err)
 	}
 
-	// 创建测试服务器
+	// Create a test server
 	mux := http.NewServeMux()
 	RegisterRoutes(mux, dir)
 
-	// 有效的 JSON-RPC 请求体
+	// Valid JSON-RPC request body
 	validJSONRPC := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1.0.0"}}}`
 
-	// 测试1: 不发送任何 header（应该通过）
+	// Test 1: no header (should pass)
 	req := httptest.NewRequest("POST", "/mcp", strings.NewReader(validJSONRPC))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -118,7 +118,7 @@ func TestMCPIntegration(t *testing.T) {
 		t.Errorf("expected 200, got %d", rec.Code)
 	}
 
-	// 测试2: 发送正确的协议版本（应该通过）
+	// Test 2: correct protocol version (should pass)
 	req = httptest.NewRequest("POST", "/mcp", strings.NewReader(validJSONRPC))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("MCP-Protocol-Version", "2025-06-18")
@@ -128,7 +128,7 @@ func TestMCPIntegration(t *testing.T) {
 		t.Errorf("expected 200, got %d", rec.Code)
 	}
 
-	// 测试3: 发送任意协议版本 header（应该通过，版本协商在 SDK 层处理）
+	// Test 3: arbitrary protocol version header (should pass; negotiation is handled by the SDK)
 	req = httptest.NewRequest("POST", "/mcp", strings.NewReader(validJSONRPC))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("MCP-Protocol-Version", "2024-11-05")

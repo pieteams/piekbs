@@ -103,7 +103,7 @@ func TestDistillQueueMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 建一个没有 distill_queue 的旧库
+	// Create a legacy DB without distill_queue
 	oldDB, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +119,7 @@ func TestDistillQueueMigration(t *testing.T) {
 	}
 	oldDB.Close()
 
-	// 用 OpenDB 打开，触发迁移
+	// Open with OpenDB to trigger migration
 	db, err := OpenDB(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +203,7 @@ func TestGlobalDB(t *testing.T) {
 		t.Fatalf("GlobalDB failed: %v", err)
 	}
 
-	// 第二次调用返回同一个实例
+	// Second call returns the same instance
 	db2, err := GlobalDB(dir)
 	if err != nil {
 		t.Fatalf("GlobalDB failed: %v", err)
@@ -223,7 +223,7 @@ func TestGlobalDB_CloseAndReopen(t *testing.T) {
 	}
 	CloseGlobalDB()
 
-	// 关闭后重新打开
+	// Reopen after close
 	db2, err := GlobalDB(dir)
 	if err != nil {
 		t.Fatalf("GlobalDB failed after Close: %v", err)

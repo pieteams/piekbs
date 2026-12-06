@@ -29,11 +29,11 @@ func TestHTMLParser_Extract(t *testing.T) {
 	if result == "" {
 		t.Error("expected non-empty result")
 	}
-	// 验证 h1 转换为 Markdown 标题
+	// Verify h1 is converted to a Markdown heading
 	if !strings.Contains(result, "# Title") {
 		t.Errorf("expected '# Title' in output, got: %q", result)
 	}
-	// 验证文本内容
+	// Verify text content
 	if !strings.Contains(result, "Hello") {
 		t.Errorf("expected 'Hello' in output, got: %q", result)
 	}
@@ -52,7 +52,7 @@ func TestCSVParser_Extract(t *testing.T) {
 	if result == "" {
 		t.Error("expected non-empty result")
 	}
-	// 验证 Markdown 表格格式
+	// Verify Markdown table formatting
 	if !strings.Contains(result, "| name | age |") {
 		t.Errorf("expected '| name | age |' in output, got: %q", result)
 	}

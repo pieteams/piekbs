@@ -4,21 +4,21 @@ package convert
 
 import "strings"
 
-// Parser 定义文档解析器接口。
-// 所有解析器统一输出 Markdown 格式。
+// Parser defines the document parser interface.
+// All parsers produce Markdown.
 type Parser interface {
-	// Extensions 返回此解析器支持的文件扩展名（含点号，如 ".docx"）。
+	// Extensions returns the file extensions supported by this parser (with leading dot, e.g. ".docx").
 	Extensions() []string
-	// Extract 从文件中提取内容，返回 Markdown 格式字符串。
+	// Extract reads a file and returns Markdown content.
 	Extract(path string) (string, error)
 }
 
-// Registry 解析器注册表，按扩展名分发到对应解析器。
+// Registry maps file extensions to parsers.
 type Registry struct {
 	parsers map[string]Parser
 }
 
-// NewRegistry 创建注册表并注册所有内置解析器。
+// NewRegistry creates a registry and registers all built-in parsers.
 func NewRegistry() *Registry {
 	r := &Registry{parsers: make(map[string]Parser)}
 	r.Register(&DocxParser{})
@@ -32,26 +32,26 @@ func NewRegistry() *Registry {
 	return r
 }
 
-// Register 注册一个解析器，将其所有扩展名映射到该解析器。
+// Register adds a parser and maps all its extensions to it.
 func (r *Registry) Register(p Parser) {
 	for _, ext := range p.Extensions() {
 		r.parsers[strings.ToLower(ext)] = p
 	}
 }
 
-// Get 根据文件扩展名获取对应的解析器。
+// Get returns the parser for a file extension.
 func (r *Registry) Get(ext string) (Parser, bool) {
 	p, ok := r.parsers[strings.ToLower(ext)]
 	return p, ok
 }
 
-// Supports 返回是否有解析器支持该扩展名。
+// Supports reports whether an extension has a registered parser.
 func (r *Registry) Supports(ext string) bool {
 	_, ok := r.Get(ext)
 	return ok
 }
 
-// Extensions 返回所有已注册的扩展名列表。
+// Extensions returns all registered extensions.
 func (r *Registry) Extensions() []string {
 	exts := make([]string, 0, len(r.parsers))
 	for ext := range r.parsers {
@@ -59,4 +59,3 @@ func (r *Registry) Extensions() []string {
 	}
 	return exts
 }
-

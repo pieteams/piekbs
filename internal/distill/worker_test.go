@@ -12,9 +12,9 @@ import (
 	"github.com/pieteams/piekbs/internal/kb"
 )
 
-// fakeDistillFile 替换 DistillFile，写一个假 source-note 表示"蒸馏成功"
-// 这个测试用真实队列，但用假蒸馏函数避免真实 LLM 调用。
-// worker.go 通过 distillFn 参数注入，测试时传入 fakeDistillFile。
+// fakeDistillFile replaces DistillFile and writes a fake source-note to signal "distillation succeeded".
+// This test uses the real queue but a fake distill function to avoid real LLM calls.
+// worker.go injects through the distillFn parameter; tests pass fakeDistillFile.
 func fakeDistillFile(config Config, rawPath, kbRoot string, _ kb.Embedder) error {
 	rawDir := filepath.Join(kbRoot, "raw")
 	rel, _ := filepath.Rel(rawDir, rawPath)
@@ -30,7 +30,7 @@ func TestRunWorkersProcessesQueue(t *testing.T) {
 	rawDir := filepath.Join(dir, "raw")
 	os.MkdirAll(rawDir, 0o755)
 
-	// 写 2 个 raw 文件
+	// Write 2 raw files
 	for _, name := range []string{"a.md", "b.md"} {
 		os.WriteFile(filepath.Join(rawDir, name), []byte("# "+name), 0o644)
 	}
@@ -47,10 +47,10 @@ func TestRunWorkersProcessesQueue(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// 用 fakeDistillFile 注入，1 个 worker
+	// Inject fakeDistillFile with 1 worker
 	runWorkersWithFn(ctx, cfg, dir, 1, fakeDistillFile)
 
-	// 等队列处理完
+	// Wait for the queue to drain
 	deadline := time.Now().Add(4 * time.Second)
 	// MarkDone now deletes rows, so wait until queue is empty (both processed).
 	for time.Now().Before(deadline) {
