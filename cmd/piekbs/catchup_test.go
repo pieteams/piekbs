@@ -103,16 +103,22 @@ func writeOfflineFile(t *testing.T, path, contents string, modified time.Time) {
 
 func hasPendingCatchUp(t *testing.T, root string) bool {
 	t.Helper()
+	return len(catchUpMarkers(t, root)) > 0
+}
+
+func catchUpMarkers(t *testing.T, root string) []string {
+	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(root, "index"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	var names []string
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), catchUpPrefix) {
-			return true
+			names = append(names, entry.Name())
 		}
 	}
-	return false
+	return names
 }
 
 func runCatchUpWithFailure(t *testing.T, root, failure string) {
@@ -303,4 +309,100 @@ func TestStdioRetriesPartialEnqueueOnNextStartup(t *testing.T) {
 	waitForCatchUp(t, func() bool {
 		return queued("a-retry.md") && queued("b-ready.md") && !hasPendingCatchUp(t, root)
 	}, "the next startup did not queue the failed file and retire the checkpoint")
+}
+
+func TestStdioCatchesUpFileModifiedAtCheckpointSecond(t *testing.T) {
+	root := t.TempDir()
+	if err := ensureKBDirs(root); err != nil {
+		t.Fatal(err)
+	}
+	db, err := kb.OpenDB(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	checkpoint := time.Now().Add(-time.Minute).Truncate(time.Second)
+	writeOfflineFile(t, filepath.Join(root, "raw", "boundary.md"), "# BoundarySecondMarker\n", checkpoint)
+	if err := os.WriteFile(filepath.Join(root, lastShutdownFile), []byte(fmt.Sprint(checkpoint.Unix())), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := startCatchUpProcess(t, root, os.Stderr)
+	defer stop()
+	waitForCatchUp(t, func() bool {
+		return catchUpResultExists(t, db, "BoundarySecondMarker", "raw/boundary.md")
+	}, "a file modified in the checkpoint second was not indexed")
+}
+
+func TestStdioKeepsCheckpointOwnedByLiveInstance(t *testing.T) {
+	root, db, modified := newOfflineCatchUpFixture(t)
+	writeOfflineFile(t, filepath.Join(root, "raw", "offline.md"), "# LiveOwnerMarker\n", modified)
+	live := filepath.Join(root, "index", fmt.Sprintf("%s%d_live", catchUpPrefix, os.Getpid()))
+	if err := os.WriteFile(live, []byte(fmt.Sprintf("%d\n1\n", modified.Add(-time.Hour).Unix())), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := startCatchUpProcess(t, root, os.Stderr)
+	defer stop()
+	waitForCatchUp(t, func() bool {
+		if !catchUpResultExists(t, db, "LiveOwnerMarker", "raw/offline.md") {
+			return false
+		}
+		markers := catchUpMarkers(t, root)
+		return len(markers) == 1 && markers[0] == filepath.Base(live)
+	}, "catch-up removed a checkpoint owned by a live instance")
+	if _, err := os.Stat(live); err != nil {
+		t.Fatalf("live checkpoint disappeared: %v", err)
+	}
+}
+
+func TestStdioStopsRetryingAfterMaxAttempts(t *testing.T) {
+	root, db, modified := newOfflineCatchUpFixture(t)
+	writeOfflineFile(t, filepath.Join(root, "raw", "offline.md"), "# RetryLimitMarker\n", modified)
+	if _, err := db.Exec(`CREATE TRIGGER fail_offline_insert BEFORE INSERT ON documents
+		WHEN NEW.id = 'raw/offline.md' BEGIN SELECT RAISE(ABORT, 'forced catch-up failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	logFile, err := os.CreateTemp(t.TempDir(), "catch-up-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logFile.Close()
+
+	for i := 1; i <= maxCatchUpAttempts; i++ {
+		stop := startCatchUpProcess(t, root, logFile)
+		want := fmt.Sprintf("attempt %d/%d", i, maxCatchUpAttempts)
+		if i == maxCatchUpAttempts {
+			want = "giving up after"
+		}
+		waitForCatchUp(t, func() bool {
+			contents, err := os.ReadFile(logFile.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return strings.Contains(string(contents), want)
+		}, fmt.Sprintf("attempt %d did not finish", i))
+		stop()
+	}
+	if markers := catchUpMarkers(t, root); len(markers) != 0 {
+		t.Fatalf("checkpoints remain after the retry limit: %v", markers)
+	}
+
+	// A restart after the limit must not retry the failing document.
+	next, err := os.CreateTemp(t.TempDir(), "catch-up-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	stop := startCatchUpProcess(t, root, next)
+	defer stop()
+	time.Sleep(300 * time.Millisecond)
+	contents, err := os.ReadFile(next.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(contents), "forced catch-up failure") {
+		t.Fatal("catch-up retried after reaching the attempt limit")
+	}
 }

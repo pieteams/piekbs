@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // imgPlaceholderRe matches base64-encoded image placeholders in converted
@@ -28,6 +29,38 @@ func IsStagingPath(kbRoot, path string) bool {
 	}
 	rel, err := filepath.Rel(kbRoot, path)
 	return err == nil && strings.HasPrefix(filepath.ToSlash(rel), "raw/converted/")
+}
+
+// CleanStaleStaging removes conversion staging directories left behind by
+// interrupted runs. Directories younger than olderThan are kept so a
+// concurrent conversion is not disturbed.
+func CleanStaleStaging(kbRoot string, olderThan time.Duration) (int, error) {
+	convertedDir := filepath.Join(kbRoot, "raw", "converted")
+	entries, err := os.ReadDir(convertedDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	cutoff := time.Now().Add(-olderThan)
+	removed := 0
+	var failures []error
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), stagingPrefix) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(convertedDir, entry.Name())); err != nil {
+			failures = append(failures, fmt.Errorf("remove %s: %w", entry.Name(), err))
+			continue
+		}
+		removed++
+	}
+	return removed, errors.Join(failures...)
 }
 
 // FindConvertibleFiles walks the raw/ directory under kbRoot and returns
