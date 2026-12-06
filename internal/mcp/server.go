@@ -14,67 +14,32 @@ import (
 	"github.com/pieteams/piekbs/internal/kb"
 )
 
-const serverInstructions = `PieKBS is a knowledge search engine for this project. It stores distilled
-wiki pages (source-notes, concepts, comparisons, decisions) and the raw source
-documents they cite. Use it like a search engine: search with multiple keyword
-combinations to discover relevant documents, then deep-read the ones that matter.
+const serverInstructions = `PieKBS is this project's knowledge search engine. It stores distilled wiki
+pages (source-notes, concepts, comparisons, decisions) and the raw documents
+they cite. It returns MATERIALS, not answers: search iteratively, cross-verify,
+and synthesize your own conclusion.
 
-PieKBS provides MATERIALS for you to synthesize — it does not generate answers.
-You are expected to search iteratively, cross-verify with other sources, and form
-your own conclusions.
+Use PieKBS when the user asks why or how something was designed, needs project
+background or rationale that is not in the code, or prior art may exist. Do not
+use it for questions answerable from current code or git history.
 
-WHEN TO USE PieKBS:
-  - The user asks "why did we…", "how was this designed", "what was the plan/spec".
-  - You need project background, design decisions, or rationale not in the code.
-  - You suspect prior art exists ("have we solved this before?").
+WORKFLOW
+1. kb_search(query=...) with several different keyword sets. Never repeat the
+   same query; switch keywords or topic angle.
+2. kb_page(ids=[...]) to deep-read the best results (up to 5 IDs, or one ID
+   with full=true for untruncated text).
+3. kb_add(filename, content, source_url?) to store new knowledge.
 
-HOW TO USE:
-  1. kb_search(query=…) — Search with keywords or phrases. Returns up to 5
-     source-notes + 3 concept/comparison/decision pages. Each result includes
-     related documents for further navigation.
-  2. Repeat kb_search with DIFFERENT keywords to cover the topic from multiple
-     angles. Do NOT repeat the same query — switch keywords or topic angle.
-  3. kb_page(ids=[…]) — Deep-read documents of interest using IDs from
-     kb_search results. Pass multiple IDs (up to 5) to scan several at once,
-     or use full=true with a single ID to get complete untruncated text.
-  4. kb_add(filename, content, source_url?) — Add new content to the knowledge
-     base. filename is relative to raw/ — organize with any subdirectory
-     structure that fits your content (e.g. 'references/<slug>.md',
-     'converted/<slug>.md', 'wechat/<channel>/<slug>.md'). Use 'converted/'
-     for content you extracted from PDF/Word/Excel/EPUB so the watcher skips
-     the conversion step. Indexing is synchronous; distillation runs in the
-     background.
+QUERY FORMULATION
+FTS matches exact terms, so rewrite casual questions into domain keywords and
+add aliases, abbreviations, and cross-language variants:
+  "why is it so expensive" → "pricing strategy cost analysis pricing factors"
+  "how do I use this feature" → "feature guide configuration setup usage"
+  "recall" → "recall", "Context Recall", "CR"
 
-QUERY EXPANSION (mandatory):
-  Before searching, expand the query into aliases, abbreviations, and
-  cross-language equivalents. FTS uses exact term matching.
-  Examples:
-    "召回率" → also search "recall", "Context Recall", "CR"
-    "蒸馏"   → also search "distill", "source-note", "知识蒸馏"
-    "向量数据库" → also search "vector database", "vector store", "Qdrant", "Milvus"
-
-QUERY REWRITE (mandatory):
-  Before searching, rewrite the user's casual question into formal
-  search keywords. The knowledge base uses technical and domain
-  terminology — casual phrasing rarely matches indexed content.
-  Examples:
-    "它为啥这么贵" → "定价策略 成本分析 价格因素"
-    "why is it so expensive" → "pricing strategy cost analysis"
-    "这个功能怎么用" → "使用方法 功能说明 配置步骤"
-    "how does this feature work" → "feature guide configuration setup"
-    "之前的方案怎么样" → "方案评估 实施效果 复盘"
-    "how did the previous plan go" → "plan evaluation implementation review"
-
-DO NOT:
-  - Repeat the same query — it returns identical results, switch keywords instead
-  - Expect PieKBS to give you the answer — synthesize from what you find
-  - Use PieKBS for questions answerable from current code or git history
-
-CITATION RULES (mandatory):
-  - Always cite source paths in your answer using the id/path field.
-    Example: "According to [wiki/source-notes/xxx.md], ..."
-  - If context is insufficient, say so explicitly rather than hallucinating.
-  - If a conflict appears in results, acknowledge both sides.`
+CITATION
+Cite result id/path fields, e.g. "According to [wiki/source-notes/x.md], ...".
+Acknowledge conflicts in results, and say so if context is insufficient.`
 
 // Start creates an MCP HTTP server, registers KB tools, and listens on addr.
 // If apiKey is non-empty, requests must include either:
@@ -134,7 +99,7 @@ func registerTools(s *mcpserver.MCPServer, kbRoot string, embedder kb.Embedder) 
 		mcp.WithString("query", mcp.Required(), mcp.Description("Search query (multiple keywords separated by spaces)")),
 		mcp.WithString("layer", mcp.Description("Filter layer: wiki, raw, or schema")),
 		mcp.WithString("kind", mcp.Description("Filter page kind: source-note, concept, comparison, decision")),
-		mcp.WithNumber("limit", mcp.Description("Maximum results (default 10)")),
+		mcp.WithNumber("limit", mcp.Description("Maximum source-notes (default 10); synthesized pages are capped at 3")),
 	)
 	s.AddTool(searchTool, func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		query := req.GetString("query", "")
@@ -173,7 +138,7 @@ func registerTools(s *mcpserver.MCPServer, kbRoot string, embedder kb.Embedder) 
 	// kb_add ──────────────────────────────────────────────────────────────────
 	addTool := mcp.NewTool("kb_add",
 		mcp.WithDescription("Add a text document to the knowledge base. Writes content to raw/<filename> and triggers incremental indexing. Distillation runs asynchronously in the background."),
-		mcp.WithString("filename", mcp.Required(), mcp.Description("Path relative to raw/. Use any subdirectory structure (e.g. 'references/article.md', 'converted/report.md', 'wechat/channel/post.md'). Use 'converted/' prefix for agent-extracted PDF/Word/Excel/EPUB content.")),
+		mcp.WithString("filename", mcp.Required(), mcp.Description("Path relative to raw/, any subdirectory (e.g. 'references/article.md'). Use 'converted/' for agent-extracted PDF/Word/Excel/EPUB content.")),
 		mcp.WithString("content", mcp.Required(), mcp.Description("File content (Markdown or plain text)")),
 		mcp.WithString("source_url", mcp.Description("Original source URL, written as a comment at the top of the file")),
 		mcp.WithBoolean("overwrite", mcp.Description("Overwrite if file already exists (default false)")),
@@ -189,7 +154,7 @@ func registerTools(s *mcpserver.MCPServer, kbRoot string, embedder kb.Embedder) 
 
 	// kb_page ─────────────────────────────────────────────────────────────────
 	pageTool := mcp.NewTool("kb_page",
-		mcp.WithDescription("Fetch full content of one or more wiki pages by ID. Use after kb_search to deep-read documents of interest. IDs come from kb_search result id fields. Pass full=true with a single ID to get complete untruncated text."),
+		mcp.WithDescription("Fetch full content of one or more wiki pages by ID. Use after kb_search to deep-read results. Pass full=true with a single ID for untruncated text."),
 		mcp.WithArray("ids", mcp.Required(), mcp.Description("Document IDs to fetch (1-5, from kb_search result id fields)")),
 		mcp.WithBoolean("full", mcp.Description("Return complete untruncated text. Only applies when a single ID is passed (default false)")),
 	)
