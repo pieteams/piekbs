@@ -173,7 +173,7 @@ func TestSetUIField_ValidLanguages(t *testing.T) {
 
 func TestSetUIField_InvalidLanguage(t *testing.T) {
 	cfg := &Config{UI: UIConfig{Language: "en"}}
-	setUIField(cfg, "language", "ja") // 不支持的语言
+	setUIField(cfg, "language", "ja") // unsupported language
 	if cfg.UI.Language != "en" {
 		t.Errorf("invalid language should be rejected, got %q", cfg.UI.Language)
 	}

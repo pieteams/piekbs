@@ -90,7 +90,7 @@ func createTestEpub(t *testing.T, dir string) string {
   </spine>
 </package>`))
 
-	// 两个章节内容
+	// Two section contents
 	w1, _ := zw.Create("OEBPS/chapter1.xhtml")
 	w1.Write([]byte(`<?xml version="1.0"?><html><body><p><t>First Chapter</t></p></body></html>`))
 	w2, _ := zw.Create("OEBPS/chapter2.xhtml")
@@ -126,7 +126,7 @@ func TestXlsxParser_Extract(t *testing.T) {
 	if result == "" {
 		t.Error("expected non-empty result")
 	}
-	// 验证共享字符串（<t>）被提取
+	// Verify the shared string (<t>) was extracted
 	if !strings.Contains(result, "Foo") {
 		t.Errorf("expected 'Foo' in result, got: %q", result)
 	}

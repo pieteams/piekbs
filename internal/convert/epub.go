@@ -69,7 +69,7 @@ func epubSpineOrder(r *zip.ReadCloser) []string {
 		return nil
 	}
 
-	// 2. 解析 OPF 文件
+	// 2. Parse the OPF file
 	opfFile := findFile(r, opfPath)
 	if opfFile == nil {
 		return nil

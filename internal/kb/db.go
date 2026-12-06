@@ -36,7 +36,7 @@ func GlobalDB(kbRoot string) (*sql.DB, error) {
 	}
 	db, err := OpenDB(kbRoot)
 	if err != nil {
-		return nil, err // 不缓存错误，下次可重试
+		return nil, err // Do not cache errors; retry next time
 	}
 	globalDB = db
 	return globalDB, nil

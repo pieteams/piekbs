@@ -211,7 +211,7 @@ func upsertLinks(db *sql.DB, docID string, parsed *ParsedDocument) {
 }
 
 // knownTypes is the set of entity type words used in 【name|type】 notation.
-// Entities whose name matches a type word are noise (e.g. 【技术|库】) and skipped.
+// Entities whose name matches a type word are noise and are skipped.
 var knownTypes = map[string]bool{
 	"技术": true, "概念": true, "组织": true, "人物": true,
 	"产品": true, "项目": true, "地点": true,
