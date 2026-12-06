@@ -8,7 +8,51 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestCleanStaleStaging(t *testing.T) {
+	root := t.TempDir()
+	converted := filepath.Join(root, "raw", "converted")
+	if err := os.MkdirAll(converted, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(converted, stagingPrefix+"old")
+	fresh := filepath.Join(converted, stagingPrefix+"fresh")
+	keep := filepath.Join(converted, "keep")
+	for _, dir := range []string{old, fresh, keep} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "content"), []byte("partial"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := CleanStaleStaging(root, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 1 {
+		t.Fatalf("removed %d directories, want 1", removed)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("stale staging directory still exists: %v", err)
+	}
+	for _, dir := range []string{fresh, keep} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("%s was removed: %v", dir, err)
+		}
+	}
+
+	if removed, err := CleanStaleStaging(t.TempDir(), time.Hour); removed != 0 || err != nil {
+		t.Fatalf("missing converted directory: removed=%d err=%v", removed, err)
+	}
+}
 
 func TestFindConvertibleFiles(t *testing.T) {
 	dir := t.TempDir()

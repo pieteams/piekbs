@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -163,10 +164,11 @@ func runSchemaUpgrade(kbRoot string) error {
 }
 
 const (
-	runningFile       = "index/.running"
-	lastShutdownFile  = "index/.last_shutdown"
-	catchUpPrefix     = ".catch_up_"
-	heartbeatInterval = time.Hour
+	runningFile        = "index/.running"
+	lastShutdownFile   = "index/.last_shutdown"
+	catchUpPrefix      = ".catch_up_"
+	maxCatchUpAttempts = 5
+	heartbeatInterval  = time.Hour
 )
 
 // writeTimestamp writes the current Unix timestamp (seconds) to path.
@@ -196,41 +198,123 @@ func lastKnownTime(kbRoot string) time.Time {
 	return readTimestamp(filepath.Join(kbRoot, runningFile))
 }
 
+// catchUpCheckpoint is one pending startup scan range.
+type catchUpCheckpoint struct {
+	path     string
+	since    time.Time
+	attempts int
+	pid      int
+}
+
+// catchUpPlan describes the work reserved by beginCatchUp.
+type catchUpPlan struct {
+	since     time.Time
+	marker    string   // checkpoint owned by this attempt
+	retire    []string // checkpoints this attempt supersedes
+	attempts  int      // failures inherited from superseded checkpoints
+	exhausted int      // checkpoints abandoned at the retry limit
+}
+
+// readCatchUpCheckpoint parses a checkpoint file. Missing fields read as zero.
+func readCatchUpCheckpoint(path string) catchUpCheckpoint {
+	cp := catchUpCheckpoint{path: path, pid: checkpointOwnerPID(path)}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return cp
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	var ts int64
+	if _, err := fmt.Sscanf(strings.TrimSpace(lines[0]), "%d", &ts); err == nil {
+		cp.since = time.Unix(ts, 0)
+	}
+	if len(lines) > 1 {
+		var attempts int
+		if _, err := fmt.Sscanf(strings.TrimSpace(lines[1]), "%d", &attempts); err == nil && attempts > 0 {
+			cp.attempts = attempts
+		}
+	}
+	return cp
+}
+
+// checkpointOwnerPID extracts the owning process from a checkpoint filename.
+// Checkpoints written before ownership was recorded return zero.
+func checkpointOwnerPID(path string) int {
+	rest := strings.TrimPrefix(filepath.Base(path), catchUpPrefix)
+	if i := strings.IndexByte(rest, '_'); i > 0 {
+		if pid, err := strconv.Atoi(rest[:i]); err == nil && pid > 0 {
+			return pid
+		}
+	}
+	return 0
+}
+
+// writeCatchUpCheckpoint persists the scan start and failure count.
+func writeCatchUpCheckpoint(path string, since time.Time, attempts int) error {
+	return os.WriteFile(path, []byte(fmt.Sprintf("%d\n%d\n", since.Unix(), attempts)), 0o600)
+}
+
+// removeCatchUpCheckpoints deletes checkpoint files, ignoring missing ones.
+func removeCatchUpCheckpoints(paths ...string) {
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			log.Printf("catch-up: remove checkpoint: %v", err)
+		}
+	}
+}
+
 // beginCatchUp records the scan range before the startup timestamps change.
-// Each attempt owns a marker so a successful scan can clear its known work
-// without deleting markers created by other instances after it began.
-func beginCatchUp(kbRoot string) (time.Time, []string, error) {
-	since := lastKnownTime(kbRoot)
+// Checkpoints owned by a live process keep their owner but their range is
+// still covered here. Checkpoints at the retry limit are abandoned so a
+// permanently failing document cannot pin every startup.
+func beginCatchUp(kbRoot string) (catchUpPlan, error) {
+	plan := catchUpPlan{since: lastKnownTime(kbRoot)}
 	dir := filepath.Join(kbRoot, "index")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return time.Time{}, nil, err
+		return catchUpPlan{}, err
 	}
-	var markers []string
 	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasPrefix(entry.Name(), catchUpPrefix) {
-			path := filepath.Join(dir, entry.Name())
-			markers = append(markers, path)
-			// An incomplete marker is read as zero and triggers a full scan.
-			if previous := readTimestamp(path); previous.Before(since) {
-				since = previous
-			}
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), catchUpPrefix) {
+			continue
 		}
+		cp := readCatchUpCheckpoint(filepath.Join(dir, entry.Name()))
+		if cp.pid != 0 && cp.pid != os.Getpid() && processAlive(cp.pid) {
+			if cp.since.Before(plan.since) {
+				plan.since = cp.since
+			}
+			continue
+		}
+		if cp.attempts >= maxCatchUpAttempts {
+			plan.exhausted++
+			plan.retire = append(plan.retire, cp.path)
+			continue
+		}
+		// An incomplete checkpoint reads as zero and triggers a full scan.
+		if cp.since.Before(plan.since) {
+			plan.since = cp.since
+		}
+		if cp.attempts > plan.attempts {
+			plan.attempts = cp.attempts
+		}
+		plan.retire = append(plan.retire, cp.path)
 	}
 
-	marker, err := os.CreateTemp(dir, catchUpPrefix)
+	marker, err := os.CreateTemp(dir, fmt.Sprintf("%s%d_", catchUpPrefix, os.Getpid()))
 	if err != nil {
-		return time.Time{}, nil, err
+		return catchUpPlan{}, err
 	}
-	_, writeErr := fmt.Fprintln(marker, since.Unix())
+	plan.marker = marker.Name()
+	_, writeErr := fmt.Fprintf(marker, "%d\n%d\n", plan.since.Unix(), plan.attempts)
 	closeErr := marker.Close()
 	if writeErr != nil {
-		return time.Time{}, nil, writeErr
+		_ = os.Remove(plan.marker)
+		return catchUpPlan{}, writeErr
 	}
 	if closeErr != nil {
-		return time.Time{}, nil, closeErr
+		_ = os.Remove(plan.marker)
+		return catchUpPlan{}, closeErr
 	}
-	return since, append(markers, marker.Name()), nil
+	return plan, nil
 }
 
 // shutdown performs the graceful shutdown sequence: close DB, write
@@ -275,9 +359,19 @@ func startServices(kbRoot string, cfg *config.Config) (context.CancelFunc, error
 		return nil, fmt.Errorf("initialize database: %w", err)
 	}
 
-	since, markers, err := beginCatchUp(kbRoot)
+	// Remove staging directories left by conversions interrupted by a crash.
+	if n, err := convert.CleanStaleStaging(kbRoot, time.Hour); err != nil {
+		log.Printf("convert: clean stale staging: %v", err)
+	} else if n > 0 {
+		log.Printf("convert: removed %d stale staging dir(s)", n)
+	}
+
+	plan, err := beginCatchUp(kbRoot)
 	if err != nil {
 		return nil, fmt.Errorf("record catch-up checkpoint: %w", err)
+	}
+	if plan.exhausted > 0 {
+		log.Printf("catch-up: abandoned %d exhausted checkpoint(s)", plan.exhausted)
 	}
 	writeTimestamp(filepath.Join(kbRoot, runningFile))
 	_ = os.Remove(filepath.Join(kbRoot, lastShutdownFile))
@@ -285,16 +379,23 @@ func startServices(kbRoot string, cfg *config.Config) (context.CancelFunc, error
 	startSignalHandler(kbRoot)
 
 	go func() {
-		if err := catchUpFn(kbRoot, since, cfg); err != nil {
-			log.Printf("catch-up: %v", err)
-			// The newest marker already covers the previous scan ranges.
-			markers = markers[:len(markers)-1]
-		}
-		for _, path := range markers {
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				log.Printf("catch-up: remove checkpoint: %v", err)
+		if err := catchUpFn(kbRoot, plan.since, cfg); err != nil {
+			attempts := plan.attempts + 1
+			if attempts >= maxCatchUpAttempts {
+				removeCatchUpCheckpoints(plan.retire...)
+				removeCatchUpCheckpoints(plan.marker)
+				log.Printf("catch-up: giving up after %d attempts: %v", attempts, err)
+				return
 			}
+			if writeErr := writeCatchUpCheckpoint(plan.marker, plan.since, attempts); writeErr != nil {
+				log.Printf("catch-up: save retry attempt: %v", writeErr)
+			}
+			removeCatchUpCheckpoints(plan.retire...)
+			log.Printf("catch-up: %v (attempt %d/%d)", err, attempts, maxCatchUpAttempts)
+			return
 		}
+		removeCatchUpCheckpoints(plan.retire...)
+		removeCatchUpCheckpoints(plan.marker)
 	}()
 
 	// File watcher in background.
@@ -543,7 +644,9 @@ func catchUpFn(kbRoot string, since time.Time, cfg *config.Config) error {
 		if info.IsDir() {
 			return nil
 		}
-		if info.ModTime().After(since) {
+		// Include files modified in the same second as the checkpoint: the
+		// checkpoint timestamps have second resolution.
+		if !info.ModTime().Before(since) {
 			newFiles = append(newFiles, path)
 		}
 		return nil
